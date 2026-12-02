@@ -16,7 +16,10 @@
           </div>
 
           <!-- Wrapper Stepper + Bubble -->
-          <div class="flex flex-col gap-2 max-w-[85%]">
+          <div
+            class="flex flex-col gap-2 max-w-[85%]"
+            :class="{ 'w-full': Boolean(message.chart) }"
+          >
             <!-- 1. VERTICAL STEPPER (Alur Proses: tool_start -> tool_end) -->
             <div
               v-if="message.steps && message.steps.length > 0"
@@ -265,9 +268,12 @@
 
             <!-- 2. CHAT BUBBLE (HANYA BERISI BALASAN JAWABAN) -->
             <div
-              v-if="message.text || message.isError"
+              v-if="message.text || message.isError || message.chart"
               class="chat-bubble-bot relative flex flex-col w-fit min-w-[100px] max-w-full"
-              :class="{ '!border-rose-500/40 !bg-rose-950/20': message.isError }"
+              :class="{
+                '!border-rose-500/40 !bg-rose-950/20': message.isError,
+                '!max-w-full w-full': Boolean(message.chart),
+              }"
             >
               <div class="bubble-tail-left"></div>
 
@@ -277,6 +283,9 @@
                 class="prose prose-invert prose-sm max-w-none markdown-content overflow-x-auto"
                 v-html="renderMarkDown(message.text?.answer?.answer || message.text)"
               ></div>
+
+              <!-- Visualisasi Grafik Dinamis (Chart.js) -->
+              <ChartMessage v-if="message.chart" :chart="message.chart" />
 
               <!-- Indikator Mengetik saat Streaming Berlangsung -->
               <div
@@ -363,9 +372,13 @@
 
 <script>
 import { marked } from 'marked'
+import ChartMessage from './ChartMessage.component.vue'
 
 export default {
   name: 'ChatBodyComponent',
+  components: {
+    ChartMessage,
+  },
   props: {
     messages: {
       type: Array,

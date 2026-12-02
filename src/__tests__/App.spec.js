@@ -135,4 +135,119 @@ describe('App', () => {
     expect(link.attributes('target')).toBe('_blank')
     expect(link.attributes('rel')).toBe('noopener noreferrer')
   })
+
+  it('stores chart from SSE done event, tracks chart/trend tools, and renders ChartMessage', async () => {
+    const wrapper = mount(App)
+    const vm = wrapper.vm
+
+    const sampleChart = {
+      type: 'line',
+      variant: 'line',
+      stacked: false,
+      title: 'Pertumbuhan Panjang Pipa PGN',
+      labels: ['2022', '2023', '2024', '2025'],
+      datasets: [
+        {
+          label: 'Panjang (km)',
+          data: [10100.0, 10850.5, 11420.0, 12100.25],
+          borderColor: '#2563EB',
+        },
+      ],
+      options: {
+        responsive: true,
+        plugins: {
+          title: { display: true, text: 'Pertumbuhan Panjang Pipa PGN' },
+          legend: { display: true },
+        },
+      },
+      trend: {
+        direction: 'naik',
+        consistency: 'konsisten',
+        r_squared: 0.998,
+        overall_change_pct: 19.8,
+        cagr_pct: 6.21,
+      },
+    }
+
+    vm.sendMessage('Tampilkan grafik pertumbuhan panjang pipa PGN')
+    const botMsg = vm.messages[1]
+
+    vm.handleAiStream({
+      type: 'tool_start',
+      tool: 'analyze_trend',
+      message: 'Sedang menganalisis tren data...',
+    })
+    expect(botMsg.steps.at(-1).title).toBe('Sedang menganalisis tren data...')
+
+    vm.handleAiStream({
+      type: 'tool_end',
+      tool: 'analyze_trend',
+      status: 'success',
+    })
+
+    vm.handleAiStream({
+      type: 'tool_start',
+      tool: 'generate_chart',
+      message: 'Sedang menyiapkan visualisasi grafik...',
+    })
+    expect(botMsg.steps.at(-1).title).toBe('Sedang menyiapkan visualisasi grafik...')
+
+    vm.handleAiStream({
+      type: 'tool_end',
+      tool: 'generate_chart',
+      status: 'success',
+    })
+
+    vm.handleAiStream({
+      type: 'done',
+      full_content: 'Berikut grafik pertumbuhan panjang pipa PGN.',
+      tools_used: ['query_asset_database', 'analyze_trend', 'generate_chart'],
+      chart: sampleChart,
+    })
+
+    vi.advanceTimersByTime(1500)
+    await wrapper.vm.$nextTick()
+
+    expect(botMsg.chart).toEqual(sampleChart)
+    expect(wrapper.find('.chart-message-card').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Tren: Naik (Konsisten)')
+    expect(wrapper.text()).toContain('Download PNG')
+  })
+
+  it('does not render ChartMessage when chart is null or undefined, and supports non-streaming ChatResponse', async () => {
+    const wrapper = mount(App)
+    const vm = wrapper.vm
+
+    // Case 1: chart is null in SSE done
+    vm.sendMessage('Pertanyaan biasa tanpa grafik')
+    vm.handleAiStream({
+      type: 'done',
+      full_content: 'Jawaban teks biasa.',
+      chart: null,
+    })
+    vi.advanceTimersByTime(1000)
+    await wrapper.vm.$nextTick()
+
+    expect(vm.messages[1].chart).toBeNull()
+    expect(wrapper.find('.chart-message-card').exists()).toBe(false)
+
+    // Case 2: non-streaming POST /api/chat/ask ChatResponse with chart
+    vm.sendMessage('Distribusi aset per wilayah')
+    vm.handleChatResponse({
+      success: true,
+      answer: 'Berikut distribusi aset pipa per wilayah.',
+      chart: {
+        type: 'pie',
+        title: 'Distribusi Aset Pipa',
+        labels: ['SOR 1', 'SOR 2'],
+        datasets: [{ label: 'Jumlah', data: [120, 80] }],
+        options: { responsive: true },
+      },
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(vm.messages[3].text).toBe('Berikut distribusi aset pipa per wilayah.')
+    expect(vm.messages[3].chart?.type).toBe('pie')
+    expect(wrapper.findAll('.chart-message-card')).toHaveLength(1)
+  })
 })

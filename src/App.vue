@@ -88,6 +88,18 @@ export default {
         console.log('[ai_stream received]:', eventData)
         this.handleAiStream(eventData)
       })
+
+      this.socket.on('ai_response', (rawResponse) => {
+        let response = rawResponse
+        if (typeof rawResponse === 'string') {
+          try {
+            response = JSON.parse(rawResponse)
+          } catch (e) {
+            console.error('Gagal mem-parse response JSON:', e)
+          }
+        }
+        this.handleChatResponse(response)
+      })
     },
 
     sendMessage(payload) {
@@ -117,6 +129,8 @@ export default {
         progressLabel: 'Memahami pertanyaan...',
         steps: [],
         showSteps: true,
+        chart: null,
+        export: null,
       })
 
       this.isTyping = true
@@ -144,8 +158,13 @@ export default {
       switch (eventData.type) {
         case 'tool_start': {
           const rawTool = eventData.tool || eventData.tool_name || ''
+          const toolFallbacks = {
+            generate_chart: 'Sedang menyiapkan visualisasi grafik...',
+            analyze_trend: 'Sedang menganalisis tren data...',
+          }
           let toolDesc =
             eventData.message ||
+            toolFallbacks[rawTool] ||
             eventData.tool ||
             eventData.tool_name ||
             eventData.name ||
@@ -242,9 +261,17 @@ export default {
           console.log('AI selesai menjawab dari backend!')
           this.completeWaitingProgress()
           this.isBackendDone = true
+          const currentMsg = this.messages.find((m) => m.id === this.currentBotMessageId)
+          if (currentMsg) {
+            if (eventData.chart !== undefined) {
+              currentMsg.chart = eventData.chart || null
+            }
+            if (eventData.export !== undefined) {
+              currentMsg.export = eventData.export || null
+            }
+          }
           if (eventData.full_content) {
             this.finalFullContent = eventData.full_content
-            const currentMsg = this.messages.find((m) => m.id === this.currentBotMessageId)
             if (currentMsg) {
               const currentTotal = (currentMsg.text || '') + this.typingQueue
               if (eventData.full_content.startsWith(currentTotal)) {
@@ -281,9 +308,51 @@ export default {
         }
 
         default: {
-          console.log('Event stream lain-lain:', eventData)
+          if (
+            typeof eventData === 'object' &&
+            ('answer' in eventData || ('success' in eventData && 'chart' in eventData))
+          ) {
+            this.handleChatResponse(eventData)
+          } else {
+            console.log('Event stream lain-lain:', eventData)
+          }
         }
       }
+    },
+
+    handleChatResponse(response) {
+      if (!response || typeof response !== 'object') return
+
+      this.completeWaitingProgress()
+      this.clearTypingTimer()
+
+      const currentMessage = this.messages.find((m) => m.id === this.currentBotMessageId)
+      if (currentMessage) {
+        if (typeof response.answer === 'string') {
+          currentMessage.text = response.answer
+        }
+        currentMessage.chart = response.chart ?? null
+        if (response.export !== undefined) {
+          currentMessage.export = response.export ?? null
+        }
+        currentMessage.isStreaming = false
+        if (response.success === false) {
+          currentMessage.isError = true
+        }
+        if (currentMessage.steps) {
+          currentMessage.steps.forEach((s) => {
+            if (s.status === 'running') {
+              s.status = response.success === false ? 'error' : 'success'
+            }
+          })
+        }
+      }
+
+      this.isTyping = false
+      this.currentBotMessageId = null
+      this.typingQueue = ''
+      this.isBackendDone = false
+      this.finalFullContent = null
     },
 
     startTypingStream() {
