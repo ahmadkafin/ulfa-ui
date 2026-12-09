@@ -1,13 +1,66 @@
 <template>
   <div
     ref="chatContainer"
+    @scroll="handleScroll"
     class="flex-1 min-h-0 w-full overflow-y-auto p-3 sm:p-4 flex flex-col transition-all duration-300"
-    :class="messages.length != 0 ? 'space-y-4' : 'items-center text-center p-3 sm:p-4'"
+    :class="
+      renderedMessages.length !== 0 ? 'space-y-4' : 'items-center text-center p-3 sm:p-4'
+    "
   >
-    <template v-if="messages.length != 0">
-      <template v-for="message in messages" :key="message.id || message">
+    <template v-if="renderedMessages.length !== 0">
+      <!-- Pagination Load Older Messages -->
+      <div v-if="hasMoreMessages" class="flex justify-center pb-1">
+        <button
+          type="button"
+          data-testid="load-older-messages-btn"
+          :disabled="isLoadingOlderMessages"
+          @click="$emit('loadOlderMessages')"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-brand-border/70 bg-brand-surface/75 hover:bg-brand-surface hover:border-brand-primary/50 text-[11px] font-medium text-brand-text/80 hover:text-brand-primary transition disabled:opacity-60 cursor-pointer"
+        >
+          <svg
+            v-if="isLoadingOlderMessages"
+            class="w-3.5 h-3.5 animate-spin text-brand-primary"
+            fill="none"
+            viewBox="0 0 24 24"
+          >
+            <circle
+              class="opacity-25"
+              cx="12"
+              cy="12"
+              r="10"
+              stroke="currentColor"
+              stroke-width="4"
+            ></circle>
+            <path
+              class="opacity-75"
+              fill="currentColor"
+              d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+            ></path>
+          </svg>
+          <span>{{
+            isLoadingOlderMessages ? 'Memuat pesan lama...' : 'Muat pesan lebih lama'
+          }}</span>
+        </button>
+      </div>
+
+      <template v-for="message in renderedMessages" :key="message.id || message.clientMessageId">
+        <!-- System Message -->
+        <div
+          v-if="message.role === 'system'"
+          class="flex justify-center my-1"
+        >
+          <span
+            class="text-[11px] text-brand-text/60 bg-brand-surface/60 border border-brand-border/50 px-3 py-1 rounded-full"
+          >
+            {{ message.text }}
+          </span>
+        </div>
+
         <!-- Balasan Bot AI -->
-        <div class="flex w-full justify-start items-end gap-3" v-if="!message.isUser">
+        <div
+          class="flex w-full justify-start items-end gap-3"
+          v-else-if="!message.isUser"
+        >
           <!-- Avatar -->
           <div
             class="w-10 h-10 rounded-full bg-brand-primary flex items-center justify-center shrink-0"
@@ -28,8 +81,8 @@
               <!-- Stepper Header (Collapsible) -->
               <div
                 class="flex items-center justify-between cursor-pointer select-none py-0.5"
-                :class="{ 'pb-2.5 border-b border-brand-border/40': message.showSteps !== false }"
-                @click="message.showSteps = !message.showSteps"
+                :class="{ 'pb-2.5 border-b border-brand-border/40': isStepsVisible(message) }"
+                @click="toggleSteps(message)"
               >
                 <div class="flex items-center gap-2">
                   <div
@@ -63,14 +116,15 @@
                 </div>
 
                 <button
+                  type="button"
                   class="text-brand-text/50 hover:text-brand-primary text-xs flex items-center gap-1 transition cursor-pointer"
                 >
                   <span class="text-[11px] font-medium">{{
-                    message.showSteps !== false ? 'Sembunyikan' : 'Detail'
+                    isStepsVisible(message) ? 'Sembunyikan' : 'Detail'
                   }}</span>
                   <svg
                     class="w-3.5 h-3.5 transition-transform duration-200"
-                    :class="{ 'rotate-180': message.showSteps === false }"
+                    :class="{ 'rotate-180': !isStepsVisible(message) }"
                     fill="none"
                     viewBox="0 0 24 24"
                     stroke="currentColor"
@@ -108,7 +162,7 @@
               </div>
 
               <!-- Stepper Body (Vertical Steps) -->
-              <div v-show="message.showSteps !== false" class="mt-3 pl-1 pr-1 space-y-0 relative">
+              <div v-show="isStepsVisible(message)" class="mt-3 pl-1 pr-1 space-y-0 relative">
                 <div
                   v-for="(step, sIdx) in message.steps"
                   :key="step.id || sIdx"
@@ -268,10 +322,17 @@
 
             <!-- 2. CHAT BUBBLE (HANYA BERISI BALASAN JAWABAN) -->
             <div
-              v-if="message.text || message.isError || message.chart"
+              v-if="
+                message.text ||
+                message.isError ||
+                message.status === 'interrupted' ||
+                message.chart ||
+                message.exportId
+              "
               class="chat-bubble-bot relative flex flex-col w-fit min-w-[100px] max-w-full"
               :class="{
                 '!border-rose-500/40 !bg-rose-950/20': message.isError,
+                '!border-amber-500/40': message.status === 'interrupted' && !message.isError,
                 '!max-w-full w-full': Boolean(message.chart),
               }"
             >
@@ -287,6 +348,59 @@
               <!-- Visualisasi Grafik Dinamis (Chart.js) -->
               <ChartMessage v-if="message.chart" :chart="message.chart" />
 
+              <!-- Tombol Unduh File Export (/api/chat/export/:exportId) -->
+              <div
+                v-if="message.exportId && !message.isStreaming"
+                class="mt-2.5 pt-2 border-t border-brand-border/50 flex items-center justify-start"
+              >
+                <button
+                  type="button"
+                  :disabled="downloadingExportId === message.exportId"
+                  @click="$emit('downloadExport', message.exportId)"
+                  class="export-download-btn inline-flex items-center gap-1.5 rounded-lg border border-brand-primary/40 bg-brand-primary/10 px-3 py-1.5 text-xs font-medium text-brand-primary transition hover:bg-brand-primary/20 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <svg
+                    v-if="downloadingExportId === message.exportId"
+                    class="w-3.5 h-3.5 animate-spin"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      class="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      stroke-width="4"
+                    ></circle>
+                    <path
+                      class="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+                    ></path>
+                  </svg>
+                  <svg
+                    v-else
+                    class="w-3.5 h-3.5"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                    />
+                  </svg>
+                  <span>{{
+                    downloadingExportId === message.exportId
+                      ? 'Mengunduh...'
+                      : message.exportMeta?.label || 'Unduh Data'
+                  }}</span>
+                </button>
+              </div>
+
               <!-- Indikator Mengetik saat Streaming Berlangsung -->
               <div
                 v-if="message.isStreaming && message.text"
@@ -296,12 +410,22 @@
                 <span>AI sedang menulis...</span>
               </div>
 
+              <!-- Badge jika respons sebelumnya terhenti -->
+              <div
+                v-if="message.status === 'interrupted' && !message.isStreaming"
+                data-testid="interrupted-badge"
+                class="inline-flex items-center gap-1.5 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2 py-1 mt-2 w-fit"
+              >
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
+                <span>Respons terhenti sebelum selesai</span>
+              </div>
+
               <!-- Notifikasi Error jika ada error sistem/jaringan -->
               <div
                 v-if="message.isError"
                 class="flex items-center gap-1.5 text-xs text-rose-400 mt-2"
               >
-                <span>⚠️ Terjadi kendala koneksi saat streaming</span>
+                <span>⚠️ Terjadi kendala saat memproses permintaan</span>
               </div>
 
               <!-- Waktu Pengiriman -->
@@ -333,6 +457,29 @@
       </template>
     </template>
 
+    <!-- Loading Conversation State -->
+    <div
+      v-else-if="isLoadingConversation"
+      class="my-auto flex flex-col items-center justify-center gap-2.5 text-brand-text/70 py-6"
+    >
+      <svg class="w-6 h-6 animate-spin text-brand-primary" fill="none" viewBox="0 0 24 24">
+        <circle
+          class="opacity-25"
+          cx="12"
+          cy="12"
+          r="10"
+          stroke="currentColor"
+          stroke-width="4"
+        ></circle>
+        <path
+          class="opacity-75"
+          fill="currentColor"
+          d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"
+        ></path>
+      </svg>
+      <p class="text-xs font-medium">Memuat percakapan...</p>
+    </div>
+
     <!-- Empty State / Layar Selamat Datang -->
     <div v-else class="my-auto w-full max-w-sm flex flex-col items-center animate-fade-in py-2">
       <div class="logo-bg-rounded">
@@ -357,6 +504,7 @@
           Contoh pertanyaan:
         </p>
         <button
+          type="button"
           v-for="(prompt, idx) in quickPrompts"
           :key="idx"
           @click="$emit('selectPrompt', prompt)"
@@ -384,28 +532,128 @@ export default {
       type: Array,
       default: () => [],
     },
+    streamingMessage: {
+      type: Object,
+      default: null,
+    },
     quickPrompts: {
       type: Array,
       default: () => [],
     },
+    downloadingExportId: {
+      type: String,
+      default: null,
+    },
+    hasMoreMessages: {
+      type: Boolean,
+      default: false,
+    },
+    isLoadingOlderMessages: {
+      type: Boolean,
+      default: false,
+    },
+    isLoadingConversation: {
+      type: Boolean,
+      default: false,
+    },
+    conversationId: {
+      type: String,
+      default: null,
+    },
   },
-  emits: ['selectPrompt'],
+  emits: ['selectPrompt', 'downloadExport', 'toggleSteps', 'loadOlderMessages'],
   data() {
     return {
       lastMessageCount: 0,
+      lastFirstMessageId: null,
+      lastLastMessageId: null,
+      stepVisibilityOverrides: {},
     }
   },
+  computed: {
+    renderedMessages() {
+      if (this.streamingMessage) {
+        return [...this.messages, this.streamingMessage]
+      }
+      return this.messages
+    },
+  },
   watch: {
-    messages: {
+    conversationId() {
+      this.stepVisibilityOverrides = {}
+      this.lastMessageCount = 0
+      this.lastFirstMessageId = null
+      this.lastLastMessageId = null
+    },
+    renderedMessages: {
       deep: true,
       handler(newVal) {
-        const force = newVal.length !== this.lastMessageCount
+        const nextFirstId = this.messages[0]?.id ?? this.messages[0]?.clientMessageId ?? null
+        const lastMsg = this.messages[this.messages.length - 1]
+        const nextLastId = lastMsg?.id ?? lastMsg?.clientMessageId ?? null
+
+        const isPrepend =
+          Boolean(this.lastFirstMessageId) &&
+          Boolean(nextFirstId) &&
+          String(this.lastFirstMessageId) !== String(nextFirstId) &&
+          String(this.lastLastMessageId) === String(nextLastId) &&
+          newVal.length > this.lastMessageCount
+
+        const el = this.$refs.chatContainer
+        const savedScrollHeight = isPrepend && el ? el.scrollHeight : 0
+        const savedScrollTop = isPrepend && el ? el.scrollTop : 0
+
+        const forceBottom = !isPrepend && newVal.length !== this.lastMessageCount
+
         this.lastMessageCount = newVal.length
-        this.scrollToBottom(force)
+        this.lastFirstMessageId = nextFirstId
+        this.lastLastMessageId = nextLastId
+
+        if (isPrepend) {
+          this.preserveScrollAfterPrepend(savedScrollHeight, savedScrollTop)
+        } else {
+          this.scrollToBottom(forceBottom)
+        }
       },
     },
   },
   methods: {
+    handleScroll(event) {
+      const el = event?.target
+      if (
+        !el ||
+        !this.hasMoreMessages ||
+        this.isLoadingOlderMessages ||
+        el.scrollHeight <= el.clientHeight
+      ) {
+        return
+      }
+      if (el.scrollTop <= 40) {
+        this.$emit('loadOlderMessages')
+      }
+    },
+    preserveScrollAfterPrepend(prevScrollHeight, prevScrollTop) {
+      this.$nextTick(() => {
+        const el = this.$refs.chatContainer
+        if (!el) return
+        const heightDelta = Math.max(0, el.scrollHeight - prevScrollHeight)
+        el.scrollTop = prevScrollTop + heightDelta
+      })
+    },
+    isStepsVisible(message) {
+      const key = message?.id
+      if (key && key in this.stepVisibilityOverrides) {
+        return this.stepVisibilityOverrides[key]
+      }
+      return message?.showSteps !== false
+    },
+    toggleSteps(message) {
+      const nextValue = !this.isStepsVisible(message)
+      if (message?.id) {
+        this.stepVisibilityOverrides[message.id] = nextValue
+      }
+      this.$emit('toggleSteps', { id: message?.id, visible: nextValue })
+    },
     renderMarkDown(rawText) {
       if (!rawText) return ''
       const content =

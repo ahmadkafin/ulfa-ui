@@ -1,17 +1,17 @@
 <template>
   <div class="chat-input-area">
-    <form @submit.prevent="sendMessage" class="flex gap-2 items-center">
+    <form @submit.prevent="submitMessage" class="flex gap-2 items-center">
       <input
         type="text"
-        :placeholder="isTyping ? 'Ulfa sedang merespons...' : 'Tulis pesan ke Ulfa...'"
+        :placeholder="placeholderText"
         class="chat-box-input disabled:opacity-60 disabled:cursor-not-allowed"
-        v-model="inputMessage"
+        v-model="inputValue"
         :disabled="isTyping"
       />
       <button
         type="submit"
         class="btn-send-chat disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
-        :disabled="!inputMessage.trim() || isTyping"
+        :disabled="!inputValue.trim() || isTyping"
       >
         <!-- Spinner Icon saat AI Streaming -->
         <svg
@@ -61,16 +61,53 @@
 <script>
 export default {
   name: 'ChatInputComponent',
-  props: ['isTyping'],
+  props: {
+    isTyping: {
+      type: Boolean,
+      default: false,
+    },
+    isConnected: {
+      type: Boolean,
+      default: true,
+    },
+    modelValue: {
+      type: String,
+      default: undefined,
+    },
+  },
+  emits: ['sendMessage', 'update:modelValue'],
   data() {
     return {
-      inputMessage: '',
+      localMessage: '',
     }
   },
+  computed: {
+    inputValue: {
+      get() {
+        return this.modelValue !== undefined ? this.modelValue : this.localMessage
+      },
+      set(val) {
+        if (this.modelValue !== undefined) {
+          this.$emit('update:modelValue', val)
+        } else {
+          this.localMessage = val
+        }
+      },
+    },
+    placeholderText() {
+      if (this.isTyping) return 'Ulfa sedang merespons...'
+      if (!this.isConnected) return 'Koneksi terputus, pesan akan menunggu koneksi...'
+      return 'Tulis pesan ke Ulfa...'
+    },
+  },
   methods: {
-    sendMessage() {
-      this.$emit('sendMessage', this.inputMessage)
-      this.inputMessage = ''
+    submitMessage() {
+      const value = this.inputValue
+      if (!value.trim() || this.isTyping) return
+      this.$emit('sendMessage', value)
+      if (this.modelValue === undefined) {
+        this.localMessage = ''
+      }
     },
   },
 }

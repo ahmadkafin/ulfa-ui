@@ -19,7 +19,7 @@ body,
 }
 
 @utility window-wrapper {
-  @apply w-full h-full flex flex-col bg-brand-bg font-sans overflow-hidden;
+  @apply w-full h-full flex flex-row relative bg-brand-bg font-sans overflow-hidden;
 }
 
 @utility header-wrapper {
