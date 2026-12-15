@@ -445,13 +445,18 @@
 
             <span>{{ message.text }}</span>
 
-            <span class="text-[10px] text-black/50 self-end mt-1 font-mono whitespace-nowrap">
+            <span class="text-[10px] text-white/75 self-end mt-1 font-mono whitespace-nowrap">
               {{ message.time || '12:00' }}
             </span>
           </div>
 
-          <div class="w-10 h-10 rounded-full bg-gray-300 flex items-center justify-center shrink-0">
-            👤
+          <div
+            data-testid="user-avatar"
+            :title="effectiveUserName || 'User'"
+            :aria-label="effectiveUserName || 'User'"
+            class="user-avatar"
+          >
+            {{ userInitials || '👤' }}
           </div>
         </div>
       </template>
@@ -520,6 +525,7 @@
 
 <script>
 import { marked } from 'marked'
+import { getUserInitials, getUserNameFromCookie } from '../utils/userCookie.js'
 import ChartMessage from './ChartMessage.component.vue'
 
 export default {
@@ -560,6 +566,10 @@ export default {
       type: String,
       default: null,
     },
+    userName: {
+      type: String,
+      default: '',
+    },
   },
   emits: ['selectPrompt', 'downloadExport', 'toggleSteps', 'loadOlderMessages'],
   data() {
@@ -576,6 +586,12 @@ export default {
         return [...this.messages, this.streamingMessage]
       }
       return this.messages
+    },
+    effectiveUserName() {
+      return (this.userName || '').trim() || getUserNameFromCookie()
+    },
+    userInitials() {
+      return getUserInitials(this.effectiveUserName)
     },
   },
   watch: {

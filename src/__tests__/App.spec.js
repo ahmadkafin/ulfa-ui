@@ -87,10 +87,15 @@ function jsonRes(body, { ok = true, status = 200 } = {}) {
   }
 }
 
+function clearUserNameCookie() {
+  document.cookie = 'ULFA_USER_NAME=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+}
+
 describe('App', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     localStorage.clear()
+    clearUserNameCookie()
     mockState.reset()
     vi.stubGlobal(
       'fetch',
@@ -113,6 +118,7 @@ describe('App', () => {
     vi.restoreAllMocks()
     vi.useRealTimers()
     localStorage.clear()
+    clearUserNameCookie()
   })
 
   it('mounts and renders welcome screen with Chat Baru button and Online status', async () => {
@@ -605,5 +611,45 @@ describe('App', () => {
       expect.any(Function),
     )
     wrapper503.unmount()
+  })
+
+  it('displays user initials from ULFA_USER_NAME cookie on user chat avatar and falls back to icon when absent', async () => {
+    document.cookie = 'ULFA_USER_NAME=AHMAD%20KAFIN; path=/'
+    const wrapperMulti = mount(App)
+    await wrapperMulti.find('input[type="text"]').setValue('Halo')
+    await wrapperMulti.find('form').trigger('submit.prevent')
+    await wrapperMulti.vm.$nextTick()
+
+    const avatarMulti = wrapperMulti.find('[data-testid="user-avatar"]')
+    expect(avatarMulti.exists()).toBe(true)
+    expect(avatarMulti.text()).toBe('AK')
+    expect(avatarMulti.attributes('title')).toBe('AHMAD KAFIN')
+    wrapperMulti.unmount()
+
+    document.cookie = 'ULFA_USER_NAME=DZAKI; path=/'
+    localStorage.clear()
+    mockState.reset()
+    const wrapperSingle = mount(App)
+    await wrapperSingle.find('input[type="text"]').setValue('Tes satu kata')
+    await wrapperSingle.find('form').trigger('submit.prevent')
+    await wrapperSingle.vm.$nextTick()
+
+    const avatarSingle = wrapperSingle.find('[data-testid="user-avatar"]')
+    expect(avatarSingle.exists()).toBe(true)
+    expect(avatarSingle.text()).toBe('D')
+    wrapperSingle.unmount()
+
+    clearUserNameCookie()
+    localStorage.clear()
+    mockState.reset()
+    const wrapperEmpty = mount(App)
+    await wrapperEmpty.find('input[type="text"]').setValue('Tanpa cookie')
+    await wrapperEmpty.find('form').trigger('submit.prevent')
+    await wrapperEmpty.vm.$nextTick()
+
+    const avatarEmpty = wrapperEmpty.find('[data-testid="user-avatar"]')
+    expect(avatarEmpty.exists()).toBe(true)
+    expect(avatarEmpty.text()).toBe('👤')
+    wrapperEmpty.unmount()
   })
 })

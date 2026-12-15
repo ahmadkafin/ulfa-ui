@@ -36,7 +36,8 @@ body,
 }
 
 @utility chat-bubble-user {
-  @apply rounded-2xl px-4 py-2.5 text-sm bg-brand-primary text-black rounded-br-none shadow-sm font-medium;
+  @apply rounded-2xl px-4 py-2.5 text-sm text-white rounded-br-none shadow-sm font-medium;
+  background: linear-gradient(90deg, #f59c1b 0%, #da7913 100%);
   max-width: 85%;
   word-break: break-word;
 }
@@ -75,7 +76,8 @@ body,
 }
 
 .chat-bubble-user {
-  @apply bg-brand-primary text-black rounded-2xl px-4 py-3 max-w-[80%] shadow-md;
+  @apply text-white rounded-2xl px-4 py-3 max-w-[80%] shadow-md;
+  background: linear-gradient(90deg, #f59c1b 0%, #da7913 100%);
 }
 
 .bubble-tail-left {
@@ -94,8 +96,14 @@ body,
   bottom: 14px;
   width: 16px;
   height: 16px;
-  background: var(--color-brand-primary);
+  background: #da7913;
   clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.user-avatar {
+  @apply w-10 h-10 rounded-full flex items-center justify-center shrink-0 select-none text-sm font-bold tracking-wide;
+  background-color: #392b15;
+  color: #f7a42f;
 }
 
 .markdown-content ol {

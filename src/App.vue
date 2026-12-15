@@ -47,6 +47,7 @@
         :isLoadingOlderMessages="isLoadingOlderMessages"
         :isLoadingConversation="isLoadingConversation"
         :conversationId="conversationId"
+        :userName="userName"
         @selectPrompt="handleQuickPrompt"
         @downloadExport="handleDownloadExport"
         @toggleSteps="handleToggleSteps"
@@ -93,7 +94,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ChatBodyComponent from './components/ChatBody.component.vue'
 import ChatHeaderComponent from './components/ChatHeader.component.vue'
 import ChatInputComponent from './components/ChatInput.component.vue'
@@ -101,6 +102,7 @@ import ChatSidebarComponent from './components/ChatSidebar.component.vue'
 import { useChatConversation } from './composables/useChatConversation.js'
 import { downloadChatExport, triggerBlobDownload } from './services/chatApi.js'
 import { logChatError } from './services/chatConfig.js'
+import { getUserNameFromCookie } from './utils/userCookie.js'
 
 const quickPrompts = [
   'Bagaimana cara login digio?',
@@ -119,6 +121,11 @@ function getDefaultSidebarOpen() {
 const isSidebarOpen = ref(getDefaultSidebarOpen())
 const draftMessage = ref('')
 const downloadingExportId = ref(null)
+const userName = ref(getUserNameFromCookie())
+
+function refreshUserName() {
+  userName.value = getUserNameFromCookie()
+}
 
 const {
   conversationId,
@@ -254,11 +261,43 @@ async function handleDownloadExport(exportId) {
   }
 }
 
+watch(isConnected, (connected) => {
+  if (connected) {
+    refreshUserName()
+  }
+})
+
+watch(
+  () => conversations.value.length,
+  () => {
+    refreshUserName()
+  },
+)
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    refreshUserName()
+  }
+}
+
 onMounted(() => {
+  refreshUserName()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refreshUserName)
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
   init()
 })
 
 onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', refreshUserName)
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
   dispose()
 })
 </script>
