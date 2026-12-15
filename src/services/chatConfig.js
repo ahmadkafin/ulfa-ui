@@ -9,6 +9,8 @@ const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL || SOCKET_URL
 export const API_BASE_URL = String(rawApiBaseUrl).replace(/\/+$/, '')
 
 export const CONVERSATION_STORAGE_KEY = 'ulfa_chatbot_conversation_id'
+export const CLIENT_TYPE = 'web'
+export const CLIENT_TYPE_HEADER = 'X-Client-Type'
 export const SYNC_DEFAULT_LIMIT = 50
 export const CONVERSATIONS_DEFAULT_LIMIT = 20
 export const CONVERSATION_TITLE_MAX_LENGTH = 200

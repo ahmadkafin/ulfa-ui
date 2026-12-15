@@ -1,5 +1,7 @@
 import {
   API_BASE_URL,
+  CLIENT_TYPE,
+  CLIENT_TYPE_HEADER,
   CONVERSATIONS_DEFAULT_LIMIT,
   CONVERSATION_TITLE_MAX_LENGTH,
   SYNC_DEFAULT_LIMIT,
@@ -99,6 +101,7 @@ async function requestJson(
 ) {
   const headers = {
     Accept: 'application/json',
+    [CLIENT_TYPE_HEADER]: CLIENT_TYPE,
   }
   const init = {
     method,
@@ -284,6 +287,9 @@ export async function downloadChatExport(
   const response = await fetchFn(url, {
     method: 'GET',
     credentials: 'include',
+    headers: {
+      [CLIENT_TYPE_HEADER]: CLIENT_TYPE,
+    },
   })
 
   if (!response.ok) {

@@ -73,7 +73,8 @@ const mockState = vi.hoisted(() => {
 
 vi.mock('../services/chatSocket.js', () => ({
   createChatSocket: () => mockState.createWrapper(),
-  buildSocketAuthPayload: (id) => (id ? { conversation_id: id } : {}),
+  buildSocketAuthPayload: (id) =>
+    id ? { conversation_id: id, client_type: 'web' } : { client_type: 'web' },
 }))
 
 import App from '../App.vue'
@@ -651,5 +652,52 @@ describe('App', () => {
     expect(avatarEmpty.exists()).toBe(true)
     expect(avatarEmpty.text()).toBe('👤')
     wrapperEmpty.unmount()
+  })
+
+  it('sends client_type=web without location and ignores nearby_assets metadata during streaming UI rendering', async () => {
+    const wrapper = mount(App)
+
+    await wrapper.find('input[type="text"]').setValue('Cek status pipa')
+    await wrapper.find('form').trigger('submit.prevent')
+
+    const userAskCall = mockState
+      .getEmitSpy()
+      .mock.calls.find(([event]) => event === 'user_ask')
+    expect(userAskCall?.[1]).toMatchObject({
+      question: 'Cek status pipa',
+      client_type: 'web',
+    })
+    expect(userAskCall?.[1]).not.toHaveProperty('location')
+
+    mockState.trigger('ai_stream', {
+      conversation_id: 'conv-test-1',
+      run_id: 'run-test-1',
+      seq: 1,
+      type: 'nearby_assets',
+      content: 'SHOULD_NOT_RENDER',
+      nearby_assets: [{ id: 'asset-99', name: 'Pipa Utama' }],
+    })
+    mockState.trigger('ai_stream', {
+      conversation_id: 'conv-test-1',
+      run_id: 'run-test-1',
+      seq: 2,
+      type: 'token',
+      content: 'Status pipa normal.',
+    })
+    mockState.trigger('ai_stream', {
+      conversation_id: 'conv-test-1',
+      run_id: 'run-test-1',
+      seq: 3,
+      type: 'done',
+      message_id: 'srv-bot-meta',
+      answer: 'Status pipa normal.',
+      meta: { nearby_assets: [{ id: 'asset-99', name: 'Pipa Utama' }] },
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain('Status pipa normal.')
+    expect(wrapper.text()).not.toContain('SHOULD_NOT_RENDER')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

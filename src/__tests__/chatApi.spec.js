@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   deleteConversation,
+  downloadChatExport,
   fetchConversations,
   fetchConversationSync,
   fetchOlderMessages,
@@ -45,6 +46,9 @@ describe('chatApi', () => {
       expect.objectContaining({
         method: 'GET',
         credentials: 'include',
+        headers: expect.objectContaining({
+          'X-Client-Type': 'web',
+        }),
       }),
     )
     expect(res).toEqual({
@@ -80,7 +84,11 @@ describe('chatApi', () => {
 
     expect(fetchFn).toHaveBeenCalledWith(
       'https://gw.example.com/api/conversations/conv-1/sync?limit=50&after_message_id=m-1',
-      expect.objectContaining({ method: 'GET', credentials: 'include' }),
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'include',
+        headers: expect.objectContaining({ 'X-Client-Type': 'web' }),
+      }),
     )
     expect(data.conversation_id).toBe('conv-1')
     expect(data.title).toBe('Pipa SOR 1')
@@ -112,7 +120,11 @@ describe('chatApi', () => {
 
     expect(fetchFn).toHaveBeenCalledWith(
       'https://gw.example.com/api/conversations/conv-1/messages?before_message_id=m-1&limit=50',
-      expect.objectContaining({ method: 'GET', credentials: 'include' }),
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'include',
+        headers: expect.objectContaining({ 'X-Client-Type': 'web' }),
+      }),
     )
     expect(res.messages).toHaveLength(1)
     expect(res.has_more).toBe(false)
@@ -142,6 +154,10 @@ describe('chatApi', () => {
       expect.objectContaining({
         method: 'PATCH',
         credentials: 'include',
+        headers: expect.objectContaining({
+          'Content-Type': 'application/json',
+          'X-Client-Type': 'web',
+        }),
         body: JSON.stringify({ title: 'Judul Baru' }),
       }),
     )
@@ -190,7 +206,11 @@ describe('chatApi', () => {
     expect(deleted.deleted).toBe(true)
     expect(fetchFn).toHaveBeenCalledWith(
       'https://gw.example.com/api/conversations/conv-1',
-      expect.objectContaining({ method: 'DELETE', credentials: 'include' }),
+      expect.objectContaining({
+        method: 'DELETE',
+        credentials: 'include',
+        headers: expect.objectContaining({ 'X-Client-Type': 'web' }),
+      }),
     )
 
     await expect(
@@ -206,5 +226,34 @@ describe('chatApi', () => {
       status: 503,
       code: 'HISTORY_UNAVAILABLE',
     })
+  })
+
+  it('downloadChatExport sends credentials and X-Client-Type: web header', async () => {
+    const fakeBlob = new Blob(['id,name\n1,Pipa'], { type: 'text/csv' })
+    const fetchFn = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name) =>
+          name.toLowerCase() === 'content-disposition' ? 'attachment; filename="aset.csv"' : null,
+      },
+      blob: vi.fn().mockResolvedValue(fakeBlob),
+    })
+
+    const res = await downloadChatExport('exp-123', {
+      baseUrl: 'https://gw.example.com',
+      fetchFn,
+    })
+
+    expect(fetchFn).toHaveBeenCalledWith(
+      'https://gw.example.com/api/chat/export/exp-123',
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'include',
+        headers: expect.objectContaining({ 'X-Client-Type': 'web' }),
+      }),
+    )
+    expect(res.filename).toBe('aset.csv')
+    expect(res.blob).toBe(fakeBlob)
   })
 })

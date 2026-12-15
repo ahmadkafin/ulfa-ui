@@ -1,11 +1,22 @@
 import io from 'socket.io-client'
-import { SOCKET_ACK_TIMEOUT_MS, SOCKET_PATH, SOCKET_URL } from './chatConfig.js'
+import { CLIENT_TYPE, SOCKET_ACK_TIMEOUT_MS, SOCKET_PATH, SOCKET_URL } from './chatConfig.js'
 
 /**
- * Build Socket.IO auth payload so the gateway can auto-sync during handshake/reconnect.
+ * Build Socket.IO auth payload so the gateway can auto-sync during handshake/reconnect
+ * and identify the client as web.
  */
-export function buildSocketAuthPayload(conversationId) {
-  return conversationId ? { conversation_id: conversationId } : {}
+export function buildSocketAuthPayload(conversationId, extraAuth = {}) {
+  const baseAuth =
+    extraAuth && typeof extraAuth === 'object' && !Array.isArray(extraAuth) ? { ...extraAuth } : {}
+
+  if (conversationId) {
+    baseAuth.conversation_id = conversationId
+  } else {
+    delete baseAuth.conversation_id
+  }
+
+  baseAuth.client_type = CLIENT_TYPE
+  return baseAuth
 }
 
 /**
@@ -37,6 +48,7 @@ export function createChatSocket({
   function updateAuth(conversationId) {
     currentAuthConversationId = conversationId || null
     if (socket && typeof socket.auth === 'object' && socket.auth !== null) {
+      socket.auth.client_type = CLIENT_TYPE
       if (currentAuthConversationId) {
         socket.auth.conversation_id = currentAuthConversationId
       } else {

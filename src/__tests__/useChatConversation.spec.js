@@ -132,6 +132,7 @@ describe('createChatSocket', () => {
     const fakeRawSocket = {
       connected: false,
       id: 'raw-1',
+      auth: { conversation_id: 'conv-initial' },
       on: vi.fn(),
       off: vi.fn(),
       emit: vi.fn(),
@@ -146,7 +147,7 @@ describe('createChatSocket', () => {
     })
 
     let activeConvId = 'conv-initial'
-    createChatSocket({
+    const chatSocket = createChatSocket({
       url: 'https://digio.pgn.co.id',
       path: '/ulfa_chatbot/socket.io',
       getConversationId: () => activeConvId,
@@ -159,12 +160,21 @@ describe('createChatSocket', () => {
 
     const authCb = vi.fn()
     capturedOpts.auth(authCb)
-    expect(authCb).toHaveBeenCalledWith({ conversation_id: 'conv-initial' })
+    expect(authCb).toHaveBeenCalledWith({ conversation_id: 'conv-initial', client_type: 'web' })
 
     activeConvId = null
     const authCbEmpty = vi.fn()
     capturedOpts.auth(authCbEmpty)
-    expect(authCbEmpty).toHaveBeenCalledWith({})
+    expect(authCbEmpty).toHaveBeenCalledWith({ client_type: 'web' })
+
+    chatSocket.updateAuth('conv-updated')
+    expect(fakeRawSocket.auth).toEqual({
+      conversation_id: 'conv-updated',
+      client_type: 'web',
+    })
+
+    chatSocket.updateAuth(null)
+    expect(fakeRawSocket.auth).toEqual({ client_type: 'web' })
   })
 })
 
@@ -448,9 +458,12 @@ describe('useChatConversation', () => {
       expect.objectContaining({
         question: 'Cara login digio?',
         client_message_id: expect.any(String),
+        client_type: 'web',
       }),
       expect.any(Function),
     )
+    const userAskCall = socketService.emit.mock.calls.find(([event]) => event === 'user_ask')
+    expect(userAskCall?.[1]).not.toHaveProperty('location')
     expect(chat.conversationId.value).toBe('conv-new-9')
     expect(chat.activeRunId.value).toBe('run-new-9')
     expect(chat.messages.value[0].id).toBe('msg-u-9')
@@ -915,5 +928,211 @@ describe('useChatConversation', () => {
     expect(chat.conversationId.value).toBeNull()
     expect(chat.conversationTitle.value).toBe('')
     expect(chat.conversations.value.map((c) => c.conversation_id)).toEqual(['conv-busy'])
+  })
+
+  it('handles ai_stream token types (token/chunk/delta/content/message) and ignores metadata/nearby_assets without polluting answer text', () => {
+    const socketService = createMockSocketService(true)
+    const storage = createMemoryStorage({ [CONVERSATION_STORAGE_KEY]: 'conv-meta-1' })
+    const chat = useChatConversation({
+      socketService,
+      storage,
+      windowObj: createMockEventTarget(),
+      documentObj: createMockEventTarget(),
+      apiService: createDefaultApiService(),
+    })
+    chat.init()
+
+    socketService.trigger('message_accepted', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      user_message_id: 'u-meta-1',
+    })
+
+    // Metadata events before first token must not append text or flip hasFirstToken
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 1,
+      type: 'nearby_assets',
+      text: 'SHOULD_NOT_APPEND',
+      content: 'SHOULD_NOT_APPEND',
+      answer: 'SHOULD_NOT_TRIGGER_LEGACY_RECEIVE',
+      nearby_assets: [
+        { id: 'asset-1', name: 'Pipa Distribusi A', distance_m: 120 },
+      ],
+    })
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 2,
+      type: 'metadata',
+      content: 'IGNORE_METADATA_TEXT',
+      meta: { source: 'gis' },
+    })
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 3,
+      type: 'meta',
+      message: 'IGNORE_META_TEXT',
+    })
+
+    expect(chat.streamingText.value).toBe('')
+    expect(chat.streamingMessage.value?.hasFirstToken).toBe(false)
+    expect(chat.messages.value).toHaveLength(0)
+
+    // Token events across all supported token types
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 4,
+      type: 'token',
+      token: 'A',
+    })
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 5,
+      type: 'chunk',
+      content: 'B',
+    })
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 6,
+      type: 'delta',
+      delta: 'C',
+    })
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 7,
+      type: 'content',
+      content: 'D',
+    })
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 8,
+      type: 'message',
+      message: 'E',
+    })
+
+    expect(chat.streamingText.value).toBe('ABCDE')
+
+    // Done event without nearby_assets merges buffered nearby_assets from stream metadata
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-1',
+      seq: 9,
+      type: 'done',
+      message_id: 'a-meta-1',
+      answer: 'ABCDE',
+    })
+
+    expect(chat.messages.value).toHaveLength(1)
+    expect(chat.messages.value[0].text).toBe('ABCDE')
+    expect(chat.messages.value[0].nearbyAssets).toEqual([
+      { id: 'asset-1', name: 'Pipa Distribusi A', distance_m: 120 },
+    ])
+    expect(chat.messages.value[0].meta?.nearby_assets).toEqual([
+      { id: 'asset-1', name: 'Pipa Distribusi A', distance_m: 120 },
+    ])
+
+    // Done event carrying meta.nearby_assets directly
+    socketService.trigger('message_accepted', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-2',
+      user_message_id: 'u-meta-2',
+    })
+    socketService.trigger('ai_stream', {
+      conversation_id: 'conv-meta-1',
+      run_id: 'run-meta-2',
+      seq: 1,
+      type: 'done',
+      message_id: 'a-meta-2',
+      answer: 'Selesai tanpa stream token',
+      meta: {
+        nearby_assets: [{ id: 'asset-2', name: 'Meter Station B' }],
+      },
+    })
+
+    expect(chat.messages.value[1].nearbyAssets).toEqual([
+      { id: 'asset-2', name: 'Meter Station B' },
+    ])
+  })
+
+  it('safely normalizes userMessage.meta.client_type and assistant meta.nearby_assets across conversation_sync and loadOlderMessages', async () => {
+    const socketService = createMockSocketService(true)
+    const storage = createMemoryStorage({ [CONVERSATION_STORAGE_KEY]: 'conv-cross-device' })
+    const apiService = createDefaultApiService({
+      fetchOlderMessages: vi.fn().mockResolvedValue({
+        conversation_id: 'conv-cross-device',
+        title: 'Cross-device Chat',
+        messages: [
+          {
+            id: 'old-u-1',
+            role: 'user',
+            content: 'Pesan lama dari mobile',
+            meta: { client_type: 'mobile' },
+          },
+          {
+            id: 'old-a-1',
+            role: 'assistant',
+            content: 'Aset terdekat ditemukan',
+            meta: { nearby_assets: [{ id: 'a-old', name: 'Valve X' }] },
+          },
+          {
+            id: 'old-a-2',
+            role: 'assistant',
+            content: 'Pesan lama tanpa meta',
+          },
+        ],
+        has_more: false,
+        next_before_message_id: null,
+      }),
+    })
+
+    const chat = useChatConversation({
+      socketService,
+      storage,
+      windowObj: createMockEventTarget(),
+      documentObj: createMockEventTarget(),
+      apiService,
+    })
+    chat.init()
+
+    chat.applyConversationSync({
+      conversation_id: 'conv-cross-device',
+      status: 'completed',
+      active_run: null,
+      has_more_messages: true,
+      messages: [
+        {
+          id: 'cur-u-1',
+          role: 'user',
+          content: 'Cek dari mobile',
+          meta: { client_type: 'mobile' },
+        },
+        {
+          id: 'cur-a-1',
+          role: 'assistant',
+          content: 'Daftar aset sekitar Anda',
+          meta: { nearby_assets: [{ id: 'a-cur', name: 'Regulator Y' }] },
+        },
+      ],
+    })
+
+    expect(chat.messages.value).toHaveLength(2)
+    expect(chat.messages.value[0].meta?.client_type).toBe('mobile')
+    expect(chat.messages.value[0].nearbyAssets).toBeNull()
+    expect(chat.messages.value[1].nearbyAssets).toEqual([{ id: 'a-cur', name: 'Regulator Y' }])
+
+    await chat.loadOlderMessages()
+    expect(chat.messages.value).toHaveLength(5)
+    expect(chat.messages.value[0].meta?.client_type).toBe('mobile')
+    expect(chat.messages.value[1].nearbyAssets).toEqual([{ id: 'a-old', name: 'Valve X' }])
+    expect(chat.messages.value[2].meta).toBeNull()
+    expect(chat.messages.value[2].nearbyAssets).toBeNull()
   })
 })

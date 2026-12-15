@@ -70,6 +70,23 @@ export function extractChartMeta(raw) {
 }
 
 /**
+ * Defensively extract nearby_assets metadata from server messages or stream payloads.
+ */
+export function extractNearbyAssetsMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const candidate =
+    raw.meta?.nearby_assets ??
+    raw.nearby_assets ??
+    raw.data?.nearby_assets ??
+    raw.payload?.nearby_assets ??
+    null
+  if (Array.isArray(candidate) || (candidate !== null && typeof candidate === 'object')) {
+    return candidate
+  }
+  return null
+}
+
+/**
  * Format tool execution metadata for the "Alur Proses AI" stepper.
  */
 export function formatToolDescriptor(eventData = {}) {
@@ -118,6 +135,7 @@ export function normalizeServerMessage(serverMsg) {
   const isUser = role === 'user'
   const exportMeta = extractExportMeta(serverMsg)
   const chart = extractChartMeta(serverMsg)
+  const nearbyAssets = extractNearbyAssetsMeta(serverMsg)
   const text = serverMsg.content ?? serverMsg.text ?? serverMsg.answer ?? ''
   const isError = Boolean(
     serverMsg.isError || serverMsg.meta?.is_error || serverMsg.status === 'error',
@@ -140,6 +158,7 @@ export function normalizeServerMessage(serverMsg) {
     chart,
     exportId: exportMeta?.exportId ?? null,
     exportMeta,
+    nearbyAssets,
     meta: serverMsg.meta ?? null,
     status,
     isStreaming: false,
@@ -204,6 +223,13 @@ export function mergeMessages(existingMessages = [], incomingServerMessages = []
         incoming.steps && incoming.steps.length > 0
           ? incoming.showSteps
           : (prev.showSteps ?? false)
+      const mergedMeta =
+        prev.meta &&
+        typeof prev.meta === 'object' &&
+        incoming.meta &&
+        typeof incoming.meta === 'object'
+          ? { ...prev.meta, ...incoming.meta }
+          : (incoming.meta ?? prev.meta ?? null)
 
       next[matchIndex] = {
         ...prev,
@@ -216,7 +242,8 @@ export function mergeMessages(existingMessages = [], incomingServerMessages = []
         chart: incoming.chart ?? prev.chart ?? null,
         exportId: incoming.exportId ?? prev.exportId ?? null,
         exportMeta: incoming.exportMeta ?? prev.exportMeta ?? null,
-        meta: incoming.meta ?? prev.meta ?? null,
+        nearbyAssets: incoming.nearbyAssets ?? prev.nearbyAssets ?? null,
+        meta: mergedMeta,
         steps: preservedSteps,
         showSteps: preservedShowSteps,
         pending: false,

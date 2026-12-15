@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import * as defaultApiService from '../services/chatApi.js'
 import {
+  CLIENT_TYPE,
   CONVERSATION_STORAGE_KEY,
   SYNC_DEFAULT_LIMIT,
   logChatDebug,
@@ -11,6 +12,7 @@ import { createChatSocket } from '../services/chatSocket.js'
 import {
   extractChartMeta,
   extractExportMeta,
+  extractNearbyAssetsMeta,
   formatTimeString,
   formatToolDescriptor,
   generateClientMessageId,
@@ -20,6 +22,25 @@ import {
   safeParsePayload,
 } from '../utils/chatMessageMapper.js'
 import { useChatHistory } from './useChatHistory.js'
+
+const AI_STREAM_TOKEN_TYPES = new Set(['token', 'chunk', 'delta', 'content', 'message'])
+const AI_STREAM_METADATA_TYPES = new Set(['nearby_assets', 'metadata', 'meta'])
+
+function extractStreamTokenChunk(payload, eventType) {
+  const candidates = [
+    payload.content,
+    payload.token,
+    payload.delta,
+    payload.text,
+    eventType === 'message' ? payload.message : null,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.length > 0) {
+      return candidate
+    }
+  }
+  return ''
+}
 
 function getSafeStorage(explicitStorage) {
   if (explicitStorage !== undefined) return explicitStorage
@@ -145,6 +166,7 @@ export function useChatConversation(options = {}) {
   const progressMax = ref(0)
   const progressLabel = ref('')
   const activeStreamStartTime = ref('')
+  const activeNearbyAssets = ref(null)
 
   // Notification banner & tracking for dismissed run errors
   const notification = ref(null)
@@ -282,6 +304,7 @@ export function useChatConversation(options = {}) {
     progressMax.value = 0
     progressLabel.value = ''
     activeStreamStartTime.value = ''
+    activeNearbyAssets.value = null
     currentWaitingClientMsgId = null
   }
 
@@ -459,6 +482,8 @@ export function useChatConversation(options = {}) {
       activeRunId.value = run.run_id
       lastSeq.value = typeof run.last_seq === 'number' ? run.last_seq : -1
       streamingText.value = run.partial_text ?? ''
+      activeNearbyAssets.value =
+        extractNearbyAssetsMeta(run) ?? (isSameRun ? activeNearbyAssets.value : null)
       statusMessage.value =
         run.current_status_message ?? payload.current_status_message ?? statusMessage.value ?? ''
       conversationStatus.value =
@@ -820,6 +845,7 @@ export function useChatConversation(options = {}) {
     text,
     chart = null,
     exportMeta = null,
+    nearbyAssets = null,
     meta = null,
     steps = [],
     isError = false,
@@ -835,9 +861,13 @@ export function useChatConversation(options = {}) {
           ...(meta && typeof meta === 'object' ? meta : {}),
           ...(chart ? { chart } : {}),
           ...(exportMeta?.exportId ? { export_id: exportMeta.exportId } : {}),
+          ...(nearbyAssets !== null && nearbyAssets !== undefined
+            ? { nearby_assets: nearbyAssets }
+            : {}),
         },
         chart,
         export_id: exportMeta?.exportId ?? null,
+        nearby_assets: nearbyAssets,
         steps,
         showSteps: steps.length > 0 ? showActiveSteps.value : false,
         isError,
@@ -856,13 +886,28 @@ export function useChatConversation(options = {}) {
 
     const eventType = payload.type
 
-    if (eventType === 'token' || eventType === 'chunk' || eventType === 'delta') {
-      const chunk = payload.content ?? payload.token ?? payload.delta ?? payload.text ?? ''
+    if (AI_STREAM_TOKEN_TYPES.has(eventType)) {
+      const chunk = extractStreamTokenChunk(payload, eventType)
       if (chunk) {
         completeWaitingProgress()
         conversationStatus.value = 'streaming'
-        streamingText.value += String(chunk)
+        streamingText.value += chunk
       }
+      return
+    }
+
+    if (AI_STREAM_METADATA_TYPES.has(eventType)) {
+      const extractedAssets = extractNearbyAssetsMeta(payload)
+      if (extractedAssets !== null) {
+        activeNearbyAssets.value = extractedAssets
+      }
+      logChatDebug(
+        'ai_stream metadata',
+        logContext({
+          metadata_type: eventType,
+          has_nearby_assets: extractedAssets !== null,
+        }),
+      )
       return
     }
 
@@ -944,12 +989,14 @@ export function useChatConversation(options = {}) {
       const finalAnswer = payload.answer ?? payload.full_content ?? streamingText.value ?? ''
       const chart = extractChartMeta(payload)
       const exportMeta = extractExportMeta(payload)
+      const nearbyAssets = extractNearbyAssetsMeta(payload) ?? activeNearbyAssets.value
 
       commitPermanentAssistantMessage({
         messageId: payload.message_id || payload.id,
         text: finalAnswer,
         chart,
         exportMeta,
+        nearbyAssets,
         meta: payload.meta ?? null,
         steps: finalSteps,
       })
@@ -992,7 +1039,7 @@ export function useChatConversation(options = {}) {
     }
 
     // Legacy compatibility if gateway sends ChatResponse inside ai_stream without `type`
-    if ('answer' in payload || ('success' in payload && 'chart' in payload)) {
+    if (!eventType && ('answer' in payload || ('success' in payload && 'chart' in payload))) {
       handleReceiveMessage(payload)
     }
   }
@@ -1017,6 +1064,7 @@ export function useChatConversation(options = {}) {
     const finalSteps = finalizeSteps('success')
     const chart = extractChartMeta(payload)
     const exportMeta = extractExportMeta(payload)
+    const nearbyAssets = extractNearbyAssetsMeta(payload) ?? activeNearbyAssets.value
 
     const finalAnswerText = payload.answer ?? payload.content ?? streamingText.value ?? ''
     commitPermanentAssistantMessage({
@@ -1024,6 +1072,7 @@ export function useChatConversation(options = {}) {
       text: finalAnswerText,
       chart,
       exportMeta,
+      nearbyAssets,
       meta: payload.meta ?? null,
       steps: finalSteps,
     })
@@ -1090,7 +1139,8 @@ export function useChatConversation(options = {}) {
         chart: null,
         exportId: null,
         exportMeta: null,
-        meta: null,
+        nearbyAssets: null,
+        meta: { client_type: CLIENT_TYPE },
         isStreaming: false,
         isError: false,
         pending: true,
@@ -1117,6 +1167,7 @@ export function useChatConversation(options = {}) {
       conversation_id: conversationId.value || undefined,
       question,
       client_message_id: clientMessageId,
+      client_type: CLIENT_TYPE,
     }
 
     logChatDebug('Emitting user_ask', logContext({ client_message_id: clientMessageId }))
